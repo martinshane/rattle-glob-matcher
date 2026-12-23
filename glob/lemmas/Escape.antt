@@ -1,0 +1,186 @@
+-- Semantic properties of the canonical escaper.
+--
+-- The matching equations are independent of the escaper's
+-- classification. The single-byte proof connects the two.
+
+from RattleGenerated.Prelude use
+    Bool, [], cond, eqb, false, length, refl, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌∷◌,
+    ◌↔◌, ◌≡◌, ◌≤◌
+
+from Rattle.glob.specs.Model use
+    Bytes, accept, any_suffix, escape_byte, escaped,
+    literal, one, piece, scan, special
+
+from native.Bool use eqb-eq-true_iff
+from native.List use length-append
+from std.Bool use and-eq-true_iff, false≢true
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Output length
+
+piece_width : (q : Bool) (b : ℕ)
+    → (1 ≤ length (piece q b))
+    × (length (piece q b) ≤ 2)
+
+piece_width true _ = (omega, omega)
+piece_width false _ = (omega, omega)
+
+pub escaped_length : (t : Bytes)
+    → (length t ≤ length (escaped t))
+    × (length (escaped t) ≤ 2 * length t)
+
+escaped_length [] = (omega, omega)
+escaped_length (b ∷ t) =
+    let width = piece_width (special b) b in
+    let rest = escaped_length t in
+    let total = length-append (escape_byte b) (escaped t) in
+    (omega only (width.0, rest.0, total),
+     omega only (width.1, rest.1, total))
+
+-- ---- One escaped byte
+
+-- If the escaper leaves a byte alone, normal dispatch must
+-- select the literal interpretation. The four candidate results
+-- are arbitrary, so this fact needs no recursive matching facts.
+
+plain_dispatch :
+    (b : ℕ) (many single quoted same : Bool)
+    → special b ≡ false
+    → cond (eqb b 42) many
+        (cond (eqb b 63) single
+            (cond (eqb b 92) quoted same))
+      ≡ same
+
+plain_dispatch b many single quoted same ordinary = grind_qf
+
+-- The quoted branch computes through byte 92, then through the
+-- forced-literal interpretation of b. The plain branch uses the
+-- independent dispatch fact above.
+
+byte_step : (b : ℕ) (p u : Bytes)
+    → accept (escape_byte b ++ p) u
+      ≡ literal b (scan p false) u
+
+byte_step b p u = choose (special b) refl
+  where
+    choose : (q : Bool)
+        → special b ≡ q
+        → accept (piece q b ++ p) u
+          ≡ literal b (scan p false) u
+
+    choose true _ = refl
+    choose false ordinary =
+        plain_dispatch b
+            (any_suffix (scan p false) u)
+            (one (scan p false) u)
+            (scan p true u)
+            (literal b (scan p false) u)
+            ordinary
+
+-- Reassociate the complete escaped prefix to expose its first
+-- piece immediately before the remaining pattern.
+
+step : (b : ℕ) (t p u : Bytes)
+    → accept (escaped (b ∷ t) ++ p) u
+      ≡ literal b (scan (escaped t ++ p) false) u
+
+step b t p u =
+    ap (λ pat. accept pat u)
+        (append_assoc (escape_byte b) (escaped t) p)
+    ∙ byte_step b (escaped t ++ p) u
+
+-- ---- Literal prefix removal
+
+-- A successful match provides the actual remaining input.
+-- The witness is retained, including its decomposition equation.
+
+peel : (t p u : Bytes)
+    → accept (escaped t ++ p) u ≡ true
+    → (v : Bytes)
+      × (u ≡ t ++ v)
+      × (accept p v ≡ true)
+
+peel [] p u accepted = (u, refl, accepted)
+
+peel (b ∷ t) p [] accepted =
+    absurd (false≢true (sym (step b t p []) ∙ accepted))
+
+peel (b ∷ t) p (x ∷ xs) accepted =
+    let parts =
+        (and-eq-true_iff (eqb b x) (accept (escaped t ++ p) xs)).0
+            (sym (step b t p (x ∷ xs)) ∙ accepted) in
+    let heads = (eqb-eq-true_iff b x).0 parts.0 in
+    let rest = peel t p xs parts.1 in
+    (rest.0,
+     λ i. sym heads i ∷ rest.1 i,
+     rest.2)
+
+-- Supplying the literal prefix on both sides leaves the Boolean
+-- result of matching the suffix unchanged.
+
+prefix_run : (t p v : Bytes)
+    → accept (escaped t ++ p) (t ++ v) ≡ accept p v
+
+prefix_run [] p v = refl
+prefix_run (b ∷ t) p v =
+    step b t p (b ∷ (t ++ v))
+    ∙ ap (λ ok. ok && accept (escaped t ++ p) (t ++ v))
+        ((eqb-eq-true_iff b b).1 refl)
+    ∙ prefix_run t p v
+
+-- A literal prefix can be composed with an arbitrary pattern.
+-- In particular the suffix may contain active wildcards.
+
+pub escaped_prefix : (t p u : Bytes)
+    → (accept (escaped t ++ p) u ≡ true)
+      ↔ ((v : Bytes)
+         × (u ≡ t ++ v)
+         × (accept p v ≡ true))
+
+escaped_prefix t p u =
+    (peel t p u,
+     λ witness.
+        ap (accept (escaped t ++ p)) witness.1
+        ∙ prefix_run t p witness.0
+        ∙ witness.2)
+
+-- ---- Exact matching
+
+only_empty : (v : Bytes)
+    → accept [] v ≡ true
+    → v ≡ []
+
+only_empty [] _ = refl
+only_empty (_ ∷ _) accepted = absurd (false≢true accepted)
+
+pub escaped_self : (t : Bytes)
+    → accept (escaped t) t ≡ true
+
+escaped_self t =
+    sym (ap (λ p. accept p t) (append-nil (escaped t)))
+    ∙ sym (ap (accept (escaped t ++ [])) (append-nil t))
+    ∙ prefix_run t [] []
+
+-- With an empty pattern suffix, the remaining input must be empty.
+
+only_exact : (t u : Bytes)
+    → accept (escaped t) u ≡ true
+    → u ≡ t
+
+only_exact t u accepted =
+    let start : accept (escaped t ++ []) u ≡ true =
+          ap (λ p. accept p u) (append-nil (escaped t))
+          ∙ accepted in
+    let rest = (escaped_prefix t [] u).0 start in
+    rest.1
+    ∙ ap (λ v. t ++ v) (only_empty rest.0 rest.2)
+    ∙ append-nil t
+
+pub escaped_exact : (t u : Bytes)
+    → (accept (escaped t) u ≡ true) ↔ (u ≡ t)
+
+escaped_exact t u =
+    (only_exact t u,
+     λ equal. ap (accept (escaped t)) equal ∙ escaped_self t)

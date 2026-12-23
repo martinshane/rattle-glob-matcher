@@ -1,0 +1,35 @@
+-- Independent derivations of whole-input matches.
+--
+-- This module imports neither the matcher nor the escaper.
+-- Each constructor accounts for its own pattern and text bytes.
+-- No constructor admits an unpaired final backslash.
+
+from RattleGenerated.Prelude use
+    List, [], ℕ, ◌∷◌, ◌≢◌
+
+pub data Matches : List ℕ → List ℕ → Type 0 where
+
+  empty : Matches [] []
+
+  plain : (b : ℕ) (p t : List ℕ)
+      → b ≢ 42
+      → b ≢ 63
+      → b ≢ 92
+      → Matches p t
+      → Matches (b ∷ p) (b ∷ t)
+
+  quoted : (b : ℕ) (p t : List ℕ)
+      → Matches p t
+      → Matches (92 ∷ b ∷ p) (b ∷ t)
+
+  question : (x : ℕ) (p t : List ℕ)
+      → Matches p t
+      → Matches (63 ∷ p) (x ∷ t)
+
+  star_empty : (p t : List ℕ)
+      → Matches p t
+      → Matches (42 ∷ p) t
+
+  star_consume : (x : ℕ) (p t : List ℕ)
+      → Matches (42 ∷ p) t
+      → Matches (42 ∷ p) (x ∷ t)

@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod Guarantee
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+use Rattle.glob_select.crate.needs as needs
+
+from RattleGenerated.Prelude use Some, refl
+from std.Path use ap
+
+-- The select and main contracts use the default tactic.
+--
+-- For parse, each successful next_bytes call gives the old
+-- argument list as its head followed by the new list.
+-- An unsuccessful call says that both lists are empty.
+--
+-- Rewriting the option equality first exposes the appropriate
+-- equation from the dependent Takes contract.
+
+pub parse {𝓁} : needs.parse-needs {𝓁}
+
+parse = record {
+  returns-in_err-_program = λ k.
+      let end0 =
+          (rw k.in_err-_program.is at k.next_bytes-_program.ensures.value).0 in
+      rw end0 refl;
+
+  returns-in_err-prefix = λ k.
+      let a =
+          rw k.in_ok-_program.is at k.next_bytes-_program.ensures.value in
+      let end1 =
+          (rw k.in_err-prefix.is at k.next_bytes-prefix.ensures.value).0 in
+      rw (a, end1) refl;
+
+  returns-in_err-suffix = λ k.
+      let a =
+          rw k.in_ok-_program.is at k.next_bytes-_program.ensures.value in
+      let b =
+          rw k.in_ok-prefix.is at k.next_bytes-prefix.ensures.value in
+      let end2 =
+          (rw k.in_err-suffix.is at k.next_bytes-suffix.ensures.value).0 in
+      rw (a, b, end2) refl;
+
+  returns-in_err-name = λ k.
+      let a =
+          rw k.in_ok-_program.is at k.next_bytes-_program.ensures.value in
+      let b =
+          rw k.in_ok-prefix.is at k.next_bytes-prefix.ensures.value in
+      let c =
+          rw k.in_ok-suffix.is at k.next_bytes-suffix.ensures.value in
+      let end3 =
+          (rw k.in_err-name.is at k.next_bytes-name.ensures.value).0 in
+      rw (a, b, c, end3) refl;
+
+  -- A fifth entry, even an empty one, is an extra argument.
+
+  returns-else-next_bytes = λ k.
+      let a =
+          rw k.in_ok-_program.is at k.next_bytes-_program.ensures.value in
+      let b =
+          rw k.in_ok-prefix.is at k.next_bytes-prefix.ensures.value in
+      let c =
+          rw k.in_ok-suffix.is at k.next_bytes-suffix.ensures.value in
+      let d =
+          rw k.in_ok-name.is at k.next_bytes-name.ensures.value in
+      let extra =
+          rw k.in-Some.is at k.next_bytes.ensures.value in
+      rw (a, b, c, d, extra) refl;
+
+  -- Exactly four entries including the program name.
+  -- The functional result comes from the selector's contract.
+
+  returns = λ k.
+      let a =
+          rw k.in_ok-_program.is at k.next_bytes-_program.ensures.value in
+      let b =
+          rw k.in_ok-prefix.is at k.next_bytes-prefix.ensures.value in
+      let c =
+          rw k.in_ok-suffix.is at k.next_bytes-suffix.ensures.value in
+      let d =
+          rw k.in_ok-name.is at k.next_bytes-name.ensures.value in
+      let end4 =
+          (rw k.in-None.is at k.next_bytes.ensures.value).0 in
+      rw (a, b, c, d, end4)
+          (ap Some k.select-ok.ensures.value);
+}

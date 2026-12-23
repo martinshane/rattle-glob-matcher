@@ -1,0 +1,33 @@
+-- Check the precise claim generated for the linked executable.
+-- Losing the exit-status clause or weakening the termination
+-- or effect guarantees must invalidate this equality.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.glob_select.contracts use main-guarantee
+use Rattle.glob_select.specs as specs
+from RattleGuarantees.Guarantee use Claim, NoIo, usual_assumptions
+from RattleLinuxInputs.Inputs use Inputs
+from RattleStatements.Io.Models use strings_are
+from std.Bool use false
+from std.List use List
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev selects : (arguments : List (List ℕ)) → Claim {0, 0}
+selects arguments = record {
+  always = NoIo;
+  ensures = λ status _. status ≡ specs.status arguments;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
+
+its_claim {𝓁} : (inputs : Inputs)
+    → main-guarantee {𝓁} inputs ≡ selects inputs.arguments
+
+its_claim inputs =
+    λ i. selects (strings_are inputs.arguments i)

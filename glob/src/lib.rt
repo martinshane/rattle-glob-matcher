@@ -1,0 +1,258 @@
+//! Whole-input byte glob matching and canonical escaping.
+//!
+//! Each row stores the normal and forced-literal answers
+//! for all text suffixes at one pattern position.
+
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+// The escaper and its output specification share this classification.
+// The matching specification and grammar state their own byte rules.
+const ESC_STAR: u8 = b'*';
+const ESC_QUESTION: u8 = b'?';
+const ESC_BACKSLASH: u8 = b'\\';
+
+#[total]
+fn needs_quote(b: u8) -> bool
+    ensures { result ≡ specs.special b }
+{
+    b == ESC_STAR || b == ESC_QUESTION || b == ESC_BACKSLASH
+}
+
+#[total]
+fn escape_byte_into(out: &mut Vec<u8>, b: u8)
+    ensures { out.new ≡ out.old ++ specs.escape_byte b }
+{
+    if needs_quote(b) {
+        out.extend_from_bytes(&[b'\\', b]);
+    } else {
+        out.push(b);
+    }
+}
+
+/// Construct a pattern representing exactly the supplied bytes.
+///
+/// Every star, question mark and backslash receives a leading
+/// backslash. Other bytes, including NUL, are preserved.
+#[total]
+pub fn escape(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.escaped text.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+
+    for &b in text {
+        escape_byte_into(&mut out, b);
+    }
+
+    out
+}
+
+ghost { from Rattle.glob.specs.Rows use initial, transition };
+
+#[total]
+fn make_row(n: usize) -> Vec<(bool, bool)>
+    ensures { result ≡ initial n }
+{
+    let mut row: Vec<(bool, bool)> = Vec::new();
+    row.extend_with_copies((false, false), n);
+    row.push((true, false));
+    row
+}
+
+// The first bit matches normally. The second forces b to be literal.
+#[total]
+fn next_cell(
+    b: u8,
+    x: u8,
+    below: (bool, bool),
+    diagonal: bool,
+    right: bool,
+) -> (bool, bool)
+    ensures { result ≡ transition b x below diagonal right }
+{
+    let literal = b == x && diagonal;
+    let normal = if b == b'*' {
+        below.0 || right
+    } else if b == b'?' {
+        diagonal
+    } else if b == b'\\' {
+        below.1
+    } else {
+        literal
+    };
+    (normal, literal)
+}
+
+/// Match the whole text. An unpaired final backslash always fails.
+#[total]
+pub fn matches(pat: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ specs.accept pat.now text.now }
+{
+    let plen = pat.len();
+    let tlen = text.len();
+    let mut prev = make_row(tlen);
+    let mut curr = make_row(tlen);
+
+    for rev_i in 0..plen {
+        let i = plen - 1 - rev_i;
+        let b = pat[i];
+
+        // At T there is no text byte to consume. A false diagonal
+        // makes the placeholder byte irrelevant, even for NUL.
+        let last: (bool, bool) = next_cell(b, 0, prev[tlen], false, false);
+        curr[tlen] = last;
+
+        for rev_j in 0..tlen {
+            let j = tlen - 1 - rev_j;
+            let fresh: (bool, bool) =
+                next_cell(b, text[j], prev[j], prev[j + 1].0, curr[j + 1].0);
+            curr[j] = fresh;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[0].0
+}
+
+#[test]
+fn escape_empty() {
+    assert_eq!(escape(b"").as_slice(), b"");
+}
+
+#[test]
+fn escape_ordinary() {
+    assert_eq!(escape(b"plain").as_slice(), b"plain");
+    assert_eq!(escape(b"src/lib.rt").as_slice(), b"src/lib.rt");
+    assert_eq!(escape(b"[ab]+.").as_slice(), b"[ab]+.");
+}
+
+#[test]
+fn escape_star() {
+    assert_eq!(escape(b"*").as_slice(), b"\\*");
+}
+
+#[test]
+fn escape_question() {
+    assert_eq!(escape(b"?").as_slice(), b"\\?");
+}
+
+#[test]
+fn escape_backslash() {
+    assert_eq!(escape(b"\\").as_slice(), b"\\\\");
+}
+
+#[test]
+fn escape_consecutive_specials() {
+    assert_eq!(escape(b"**??").as_slice(), b"\\*\\*\\?\\?");
+    assert_eq!(escape(b"\\\\").as_slice(), b"\\\\\\\\");
+    assert_eq!(escape(b"*?\\").as_slice(), b"\\*\\?\\\\");
+    assert_eq!(escape(b"\\*").as_slice(), b"\\\\\\*");
+}
+
+#[test]
+fn escape_binary() {
+    assert_eq!(escape(b"\x00").as_slice(), b"\x00");
+    assert_eq!(escape(b"\xff").as_slice(), b"\xff");
+    assert_eq!(
+        escape(b"\x00*\xff?\\").as_slice(),
+        b"\x00\\*\xff\\?\\\\"
+    );
+}
+
+#[test]
+fn escape_regressions() {
+    assert_eq!(escape(b"a*").as_slice(), b"a\\*");
+    assert_eq!(escape(b"a*b?").as_slice(), b"a\\*b\\?");
+    assert_eq!(escape(b"x\\y").as_slice(), b"x\\\\y");
+}
+
+#[test]
+fn match_boundaries() {
+    assert!(matches(b"", b""));
+    assert!(!matches(b"", b"x"));
+    assert!(matches(b"*", b""));
+    assert!(!matches(b"?", b""));
+    assert!(!matches(b"a", b""));
+    assert!(matches(b"*a*b", b"aaaxb"));
+    assert!(!matches(b"*a*b", b"aaabx"));
+    assert!(!matches(b"ab", b"xab"));
+}
+
+#[test]
+fn match_backslashes() {
+    assert!(!matches(b"\\", b""));
+    assert!(!matches(b"\\", b"\\"));
+    assert!(matches(b"\\\\", b"\\"));
+    assert!(!matches(b"\\\\", b""));
+    assert!(!matches(b"\\\\", b"\\\\"));
+    assert!(!matches(b"\\\\\\", b""));
+    assert!(!matches(b"\\\\\\", b"\\"));
+    assert!(!matches(b"\\\\\\", b"\\\\"));
+    assert!(!matches(b"*\\", b""));
+    assert!(!matches(b"*\\", b"tail\\"));
+    assert!(!matches(b"a\\", b"a"));
+    assert!(!matches(b"a\\", b"a\\"));
+    assert!(matches(b"\\\\*", b"\\"));
+    assert!(matches(b"\\\\*", b"\\tail"));
+    assert!(!matches(b"\\\\*", b"tail"));
+}
+
+#[test]
+fn match_quoted_bytes() {
+    assert!(matches(b"\\a", b"a"));
+    assert!(matches(b"\\*", b"*"));
+    assert!(!matches(b"\\*", b"x"));
+    assert!(!matches(b"\\*", b""));
+    assert!(matches(b"\\?", b"?"));
+    assert!(!matches(b"\\?", b"x"));
+    assert!(!matches(b"a\\*", b"a\\xyz"));
+}
+
+#[test]
+fn match_slashes_and_stars() {
+    assert!(matches(b"**", b""));
+    assert!(matches(b"**", b"a/b"));
+    assert!(matches(b"a*b", b"a/c/b"));
+    assert!(matches(b"a**b", b"ab"));
+    assert!(matches(b"?", b"/"));
+    assert!(matches(b"\\/", b"/"));
+    assert!(!matches(b"a/b", b"axb"));
+}
+
+#[test]
+fn match_binary() {
+    assert!(!matches(b"\x00", b""));
+    assert!(matches(b"\x00?", b"\x00\xff"));
+    assert!(matches(b"*\\\x00\\\xff", b"/\x00\xff"));
+    assert!(!matches(b"\xff", b"\x00"));
+    assert!(!matches(b"?", b"\xc3\xa9"));
+    assert!(matches(b"??", b"\xc3\xa9"));
+}
+
+#[test]
+fn match_escape_regressions() {
+    assert!(matches(escape(b"a*").as_slice(), b"a*"));
+    assert!(!matches(escape(b"a*").as_slice(), b"abc"));
+    assert!(matches(escape(b"a*b?").as_slice(), b"a*b?"));
+    assert!(!matches(escape(b"a*b?").as_slice(), b"axb1"));
+    assert!(matches(escape(b"x\\y").as_slice(), b"x\\y"));
+    assert!(!matches(escape(b"x\\y").as_slice(), b"xy"));
+}
+
+#[test]
+fn match_escaped_prefix_then_wildcards() {
+    let mut pat = escape(b"a*?\\");
+    pat.extend_from_bytes(b"*?z");
+
+    assert!(matches(pat.as_slice(), b"a*?\\wz"));
+    assert!(matches(pat.as_slice(), b"a*?\\wxyz"));
+    assert!(!matches(pat.as_slice(), b"abc\\wz"));
+    assert!(!matches(pat.as_slice(), b"a*?\\z"));
+}
+
+#[test]
+fn match_repeated_stars() {
+    let run = [b'a'; 64];
+    assert!(!matches(b"*a*a*a*a*a*a*a*ab", &run));
+    assert!(matches(b"*a*a*a*a*a*a*a*ab", b"aaaaaaaab"));
+}

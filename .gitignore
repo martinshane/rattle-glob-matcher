@@ -1,0 +1,11 @@
+# Local collaboration and build evidence.
+/.collab/
+/.local/
+/HANDOFF.md
+
+# Bazel convenience symlinks.
+/bazel-*
+
+# Python.
+__pycache__/
+*.py[cod]

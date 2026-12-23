@@ -1,0 +1,132 @@
+-- The local DP equations, derived from the structural matching
+-- specification. Only these proofs need to open cell and transition.
+
+from RattleGenerated.Prelude use
+    Bool, Some, [], cond, drop, eqb, false, inl, inr,
+    length, refl, true, ℕ,
+    ◌&&◌, ◌||◌, ◌+◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌
+
+from Rattle.glob.specs.Model use
+    Bytes, accept, any_suffix, cell, literal, one, scan
+
+from Rattle.glob.specs.Rows use
+    blank, finish, initial, transition
+
+from Rattle.core.specs.Lemmas.Lists use
+    at_pushed, at_replicate
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_front, drop_next, has_some, same_or_not
+
+from native.List use
+    drop_of_length-le, get_elem?, length-replicate, replicate
+
+from std.Bool use and-false, or-false
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Initial row
+
+-- The pushed last entry corresponds to the empty text suffix.
+-- All earlier positions have a nonempty suffix.
+
+pub seed_at : (t : Bytes) (j : ℕ)
+    → j ≤ length t
+    → get_elem? (initial (length t)) j
+      ≡ Some (cell [] (drop j t))
+
+unfolding cell
+seed_at t j bound =
+    let front = replicate (length t) blank in
+    let count = length-replicate (length t) blank in
+    elim (same_or_not j (length t)) [
+      | inl last ↦
+          let empty = drop_of_length-le t {i = j}
+              (omega only last) in
+          at_pushed front finish j (omega only (last, count))
+          ∙ ap (λ xs. Some (cell [] xs)) (sym empty)
+      | inr earlier ↦
+          let inside : j < length t =
+              omega only (bound, earlier) in
+          let found = has_some t j inside in
+          let split = drop_next t j found.1 in
+          at_front front [ finish ] j (omega only (count, inside))
+          ∙ at_replicate (length t) j blank inside
+          ∙ ap (λ xs. Some (cell [] xs)) (sym split)
+    ]
+
+-- ---- Empty-text boundary
+
+-- The zero placeholder has no effect because the diagonal is false.
+-- A star can skip itself here. A backslash still selects the
+-- forced-literal interpretation of the remaining pattern.
+
+pub boundary : (b : ℕ) (p : Bytes)
+    → cell (b ∷ p) []
+      ≡ transition b 0 (cell p []) false false
+
+unfolding cell transition
+boundary b p = λ i.
+    (cond (eqb b 42)
+        (sym (or-false (scan p false [])) i)
+        (cond (eqb b 63)
+            false
+            (cond (eqb b 92)
+                (scan p true [])
+                (sym (and-false (eqb b 0)) i))),
+     sym (and-false (eqb b 0)) i)
+
+-- ---- Interior cells
+
+-- The alternatives to the star branch of normal dispatch.
+-- This is an abbreviation for the corresponding part of scan.
+
+abbrev other : ℕ → Bytes → Bytes → Bool
+other b p t =
+    cond (eqb b 63)
+        (one (scan p false) t)
+        (cond (eqb b 92)
+            (scan p true t)
+            (literal b (scan p false) t))
+
+-- When the star branch is selected, the normal answer to the
+-- right is exactly the recursive any_suffix answer. Otherwise
+-- the right neighbor is irrelevant.
+
+star_step : (s a f here there : Bool)
+    → cond s (a || f) here
+      ≡ cond s (a || cond s f there) here
+
+star_step true _ _ _ _ = refl
+star_step false _ _ _ _ = refl
+
+pub interior : (b x : ℕ) (p t : Bytes)
+    → cell (b ∷ p) (x ∷ t)
+      ≡ transition b x
+          (cell p (x ∷ t))
+          (cell p t).0
+          (cell (b ∷ p) t).0
+
+unfolding cell transition
+interior b x p t = λ i.
+    (star_step
+        (eqb b 42)
+        (scan p false (x ∷ t))
+        (any_suffix (scan p false) t)
+        (other b p (x ∷ t))
+        (other b p t)
+        i,
+     eqb b x && scan p false t)
+
+-- ---- Reading the answer
+
+-- Keep the final connection to accept here too. The matcher
+-- proof only has to establish that no pattern prefix remains
+-- to be processed.
+
+pub origin : (p t : Bytes) (i : ℕ)
+    → i ≡ 0
+    → (cell (drop i p) t).0 ≡ accept p t
+
+unfolding cell
+origin p t i at_zero =
+    ap (λ n. accept (drop n p) t) at_zero

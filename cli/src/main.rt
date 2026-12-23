@@ -1,0 +1,42 @@
+//! glob_select LITERAL_PREFIX PATTERN_SUFFIX NAME
+//! The only output is the exit status.
+
+#![targets("x86_64-linux")]
+
+use std::env::{self, Args};
+
+#[total]
+fn select(prefix: &[u8], suffix: &[u8], name: &[u8]) -> bool
+    ensures { result ≡ specs.selected prefix.now suffix.now name.now }
+{
+    let mut pattern = glob::escape(prefix);
+    pattern.extend_from_bytes(suffix);
+    glob::matches(pattern.as_slice(), name)
+}
+
+// None means wrong arity. Empty byte strings are valid arguments.
+#[total]
+fn parse(mut arguments: Args) -> Option<bool>
+    ensures { result ≡ specs.parsed arguments }
+{
+    let _program = arguments.next_bytes()?;
+    let prefix = arguments.next_bytes()?;
+    let suffix = arguments.next_bytes()?;
+    let name = arguments.next_bytes()?;
+    let None = arguments.next_bytes() else {
+        return None;
+    };
+    let ok = select(prefix, suffix, name);
+    Some(ok)
+}
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ specs.status this-call.inputs.arguments }
+{
+    let Some(ok) = parse(env::args()) else {
+        return 2;
+    };
+    let code: u8 = if ok { 0 } else { 1 };
+    code
+}

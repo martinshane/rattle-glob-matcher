@@ -1,0 +1,153 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.glob.crate.needs as needs
+
+from RattleGenerated.Prelude use
+    drop, inl, inr, ◌+◌, ◌-◌
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_set_other, at_set_same, drop_next, same_or_not
+
+from Rattle.glob.specs.Rows use transition
+
+from Rattle.glob.specs.Lemmas.Cells use
+    boundary, interior, origin, seed_at
+
+from native.List use drop-length
+from std.List use append-nil, append_assoc
+
+-- The escaper uses append reassociation. The row allocation
+-- and index bounds use the length rules included in auto.
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc)
+
+-- ---- Computing one cell
+
+-- Open the local contract once, at the helper that implements it.
+-- All matcher loop proofs use the published cell equations.
+
+pub next_cell-returns {𝓁} :
+    needs.next_cell-returns-goal {𝓁}
+
+unfolding transition
+next_cell-returns known = grind auto
+
+-- ---- Initial row
+
+-- Both buffers have the requested length. Only prev must have
+-- meaningful entries before the first pattern iteration.
+
+pub matches-loop-rev_i-init {𝓁} :
+    needs.matches-loop-rev_i-init-goal {𝓁}
+
+matches-loop-rev_i-init known =
+    (grind auto,
+     grind auto,
+     λ j bound.
+       let seeded =
+           seed_at known.args.text.now j (grind auto) in
+       let empty = drop-length known.args.pat.now in
+       grind (auto, seeded, empty))
+
+-- ---- Starting a pattern row
+
+-- The only required position at entry to the inner loop is T.
+-- The outer invariant supplies the previous row's entry there.
+
+pub matches-loop-rev_j-init {𝓁} :
+    needs.matches-loop-rev_j-init-goal {𝓁}
+
+matches-loop-rev_j-init known =
+    (grind auto,
+     grind auto,
+     λ k lo hi.
+       let i = known.i.result in
+       let n = known.len-tlen.result in
+       let head = drop_next known.args.pat.now i
+           known.element-pat.is in
+       let empty = drop-length known.args.text.now in
+       let below = known.loop-rev_i.invariant.2 n
+           (grind auto) in
+       let rule = boundary known.element-pat.value
+           (drop (i + 1) known.args.pat.now) in
+       let written = at_set_same known.loop-rev_i.curr n
+           known.next_cell-last.result (grind auto) in
+       grind (auto, head, empty, below, rule, written))
+
+-- ---- Filling a pattern row from right to left
+
+-- At the newly written index use the interior equation with
+-- the three neighbors. Every greater index retains its value.
+
+pub matches-loop-rev_j-preserved {𝓁} :
+    needs.matches-loop-rev_j-preserved-goal {𝓁}
+
+matches-loop-rev_j-preserved known =
+    (grind auto,
+     grind auto,
+     λ k lo hi.
+       let j = known.j.result in
+       let old = known.loop-rev_j.curr in
+       let value = known.next_cell-fresh.result in
+       elim (same_or_not k j) [
+         | inl same ↦
+             let i = known.i.result in
+             let hp = drop_next known.args.pat.now i
+                 known.element-pat.is in
+             let ht = drop_next known.args.text.now j
+                 known.element-text.is in
+             let below = known.loop-rev_i.invariant.2 j
+                 (grind auto) in
+             let diagonal = known.loop-rev_i.invariant.2
+                 (j + 1) (grind auto) in
+             let right = known.loop-rev_j.invariant.2
+                 (j + 1) (grind auto) (grind auto) in
+             let rule = interior
+                 known.element-pat.value
+                 known.element-text.value
+                 (drop (i + 1) known.args.pat.now)
+                 (drop (j + 1) known.args.text.now) in
+             let written = at_set_same old j value
+                 (grind auto) in
+             grind (auto, same, hp, ht, below, diagonal,
+                 right, rule, written)
+         | inr different ↦
+             let prior = known.loop-rev_j.invariant.2 k
+                 (grind auto) (grind auto) in
+             let unchanged = at_set_other old j k value
+                 different in
+             grind (auto, prior, unchanged)
+       ])
+
+-- ---- Exchanging buffers
+
+-- The inner loop's completed suffix starts at zero. The postconditions
+-- of mem::swap place that entire row in prev and preserve both lengths.
+
+pub matches-loop-rev_i-preserved {𝓁} :
+    needs.matches-loop-rev_i-preserved-goal {𝓁}
+
+matches-loop-rev_i-preserved known =
+    (grind auto,
+     grind auto,
+     λ j bound.
+       let filled = known.loop-rev_j.invariant.2 j
+           (grind auto) (grind auto) in
+       grind (auto, filled))
+
+-- ---- Returning the normal interpretation
+
+pub matches-returns {𝓁} :
+    needs.matches-returns-goal {𝓁}
+
+matches-returns known =
+    let first = known.loop-rev_i.invariant.2 0
+        (grind auto) in
+    let answer = origin known.args.pat.now known.args.text.now
+        (known.len-plen.result - known.loop-rev_i.rev_i)
+        (grind auto) in
+    grind (auto, first, answer)

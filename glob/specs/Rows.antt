@@ -1,0 +1,48 @@
+-- Local contracts for the paired-state matcher.
+--
+-- A pair holds the normal interpretation of a pattern suffix
+-- and the interpretation with its first byte forced literal.
+--
+-- These definitions describe the storage and computation of
+-- individual cells. Cells connects them to the existing scan.
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, true, ℕ,
+    ◌&&◌, ◌||◌, ◌++◌, ◌∷◌
+
+from native.List use replicate
+
+abbrev pub Pair : Type 0
+Pair = Bool × Bool
+
+abbrev pub blank : Pair
+blank = (false, false)
+
+abbrev pub finish : Pair
+finish = (true, false)
+
+-- The empty pattern accepts only the empty text.
+-- Its forced-literal interpretation always fails.
+
+abbrev pub initial : ℕ → List Pair
+initial n = replicate n blank ++ [ finish ]
+
+-- below     = previous row, current text position
+-- diagonal  = previous row, next text position, normal
+-- right     = current row, next text position, normal
+--
+-- At the end of the text both unavailable neighbors are false.
+-- This also disables literal consumption of the placeholder byte.
+
+unfoldable pub transition :
+    ℕ → ℕ → Pair → Bool → Bool → Pair
+
+transition b x below diagonal right =
+    (cond (eqb b 42)
+        (below.0 || right)
+        (cond (eqb b 63)
+            diagonal
+            (cond (eqb b 92)
+                below.1
+                (eqb b x && diagonal))),
+     eqb b x && diagonal)

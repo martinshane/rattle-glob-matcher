@@ -1,0 +1,10 @@
+module(name = "rattle_glob")
+
+bazel_dep(name = "rattle")
+
+# The pinned build box mounts the project at /opt/site and the
+# upstream checkout at /opt/rattle.
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

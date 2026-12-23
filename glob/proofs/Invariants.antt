@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.glob.crate.given use
+    escape-given, matches-given
+
+from Rattle.glob.specs.Model use cell, escaped
+
+from RattleGenerated.Prelude use
+    Some, drop, length, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+from native.List use get_elem?
+
+-- The output already written, followed by the escaped remainder,
+-- is the canonical escaping of the original input.
+
+abbrev pub escape {𝓁} : escape-given {𝓁, _}
+escape = record {
+  loop-b = λ now.
+      now.out ++ escaped now.b-iterator
+        ≡ escaped now.args.text.now;
+}
+
+-- At the outer loop head, prev covers the whole text for the
+-- pattern suffix already processed. Every cell of curr will be
+-- overwritten before the buffers are exchanged.
+
+-- At the inner loop head, curr has been filled from the right,
+-- including its empty-text entry. The outer invariant continues
+-- to describe prev, which this loop only reads.
+
+abbrev pub matches {𝓁} : matches-given {𝓁, _}
+matches = record {
+  loop-rev_i = λ now.
+      (length now.prev ≡ now.tlen + 1)
+      × (length now.curr ≡ now.tlen + 1)
+      × ((j : ℕ) → j ≤ now.tlen →
+          get_elem? now.prev j ≡ Some
+            (cell
+              (drop (now.plen - now.rev_i) now.args.pat.now)
+              (drop j now.args.text.now)));
+
+  loop-rev_j = λ now.
+      (length now.prev ≡ now.tlen + 1)
+      × (length now.curr ≡ now.tlen + 1)
+      × ((k : ℕ) → now.tlen - now.rev_j ≤ k → k ≤ now.tlen →
+          get_elem? now.curr k ≡ Some
+            (cell
+              (drop now.i now.args.pat.now)
+              (drop k now.args.text.now)));
+}

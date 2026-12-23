@@ -1,0 +1,257 @@
+-- Equivalence of the executable specification and the independent
+-- whole-input matching grammar.
+--
+-- Completeness follows the derivation. Soundness follows the pattern,
+-- with a separate induction on text for each active star.
+--
+-- Neither direction needs the escaper or the DP equations.
+
+from RattleGenerated.Prelude use
+    Bool, List, [], eqb, false, inl, inr, refl, true, ℕ,
+    ◌||◌, ◌∷◌, ◌↔◌, ◌⊎◌, ◌≡◌, ◌≢◌
+
+from Rattle.glob.specs.Grammar use
+    Matches, empty, plain, quoted, question, star_empty, star_consume
+
+from Rattle.glob.specs.Model use
+    Bytes, accept, any_suffix, literal, scan
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+
+from native.Bool use eqb-eq-true_iff
+from std.Bool use and-eq-true_iff, false≢true, or-true
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Ordinary bytes
+
+-- The three exclusions in the plain constructor suffice to select
+-- the literal branch. This fact is independent of what the other
+-- branches would return.
+
+ordinary : (b : ℕ) (p t : Bytes)
+    → b ≢ 42
+    → b ≢ 63
+    → b ≢ 92
+    → accept (b ∷ p) t ≡ literal b (scan p false) t
+
+ordinary b p t ns nq nb = grind_qf only (ns, nq, nb)
+
+-- An equal literal byte can be prepended to a successful match.
+
+literal_yes : (b : ℕ) (p t : Bytes)
+    → accept p t ≡ true
+    → literal b (scan p false) (b ∷ t) ≡ true
+
+literal_yes b p t ok =
+    (and-eq-true_iff (eqb b b) (accept p t)).1
+        ((eqb-eq-true_iff b b).1 refl, ok)
+
+-- ---- Completeness
+
+-- Choosing the entire remaining text is always available to a star.
+
+suffix_here : (test : Bytes → Bool) (t : Bytes)
+    → test t ≡ true
+    → any_suffix test t ≡ true
+
+suffix_here test [] ok = ok
+suffix_here test (x ∷ xs) ok =
+    ap (λ a. a || any_suffix test xs) ok
+
+-- Leave both indices variable in every clause. It is the derivation
+-- that gets structurally smaller, including under star_consume.
+
+pub complete : (p t : List ℕ)
+    → Matches p t
+    → accept p t ≡ true
+
+complete _ _ empty = refl
+
+complete _ _ (plain b p t ns nq nb d) =
+    ordinary b p (b ∷ t) ns nq nb
+    ∙ literal_yes b p t (complete p t d)
+
+complete _ _ (quoted b p t d) =
+    literal_yes b p t (complete p t d)
+
+complete _ _ (question x p t d) =
+    let rest = complete p t d in
+    grind_qf only rest
+
+complete _ _ (star_empty p t d) =
+    suffix_here (scan p false) t (complete p t d)
+
+complete _ _ (star_consume x p t d) =
+    ap (λ later. accept p (x ∷ t) || later)
+        (complete (42 ∷ p) t d)
+    ∙ or-true (accept p (x ∷ t))
+
+-- ---- Soundness induction hypotheses
+
+-- Both statements quantify over all texts. The forced interpretation
+-- supplies a derivation whose pattern includes the preceding quote.
+
+abbrev Normal : Bytes → Type 0
+Normal p =
+    (t : Bytes) → accept p t ≡ true → Matches p t
+
+abbrev Forced : Bytes → Type 0
+Forced p =
+    (t : Bytes) → scan p true t ≡ true → Matches (92 ∷ p) t
+
+-- ---- Recovering a star derivation
+
+-- A derivation must retain the selected alternative. This sum
+-- carries a usable witness even when both alternatives succeed.
+
+or_choice : (a b : Bool)
+    → (a || b) ≡ true
+    → (a ≡ true) ⊎ (b ≡ true)
+
+or_choice true _ _ = inl refl
+or_choice false _ ok = inr ok
+
+-- Induct on text while keeping the pattern tail fixed. A successful
+-- first alternative skips the star. A successful second alternative
+-- consumes one more byte and retains the star.
+
+sound_star : (p : Bytes)
+    → Normal p
+    → (t : Bytes)
+    → any_suffix (scan p false) t ≡ true
+    → Matches (42 ∷ p) t
+
+sound_star p tail [] ok =
+    star_empty p [] (tail [] ok)
+
+sound_star p tail (x ∷ xs) ok =
+    elim (or_choice
+        (accept p (x ∷ xs))
+        (any_suffix (scan p false) xs)
+        ok) [
+      | inl here ↦
+          star_empty p (x ∷ xs) (tail (x ∷ xs) here)
+      | inr later ↦
+          star_consume x p xs (sound_star p tail xs later)
+    ]
+
+-- ---- Recovering a question derivation
+
+-- Only the implication from successful consumption to successful
+-- continuation is needed in this direction.
+
+sound_question : (p : Bytes)
+    → Normal p
+    → (t : Bytes)
+    → accept (63 ∷ p) t ≡ true
+    → Matches (63 ∷ p) t
+
+sound_question p tail [] ok =
+    absurd (false≢true ok)
+
+sound_question p tail (x ∷ xs) ok =
+    let rest : accept p xs ≡ true = grind_qf only ok in
+    question x p xs (tail xs rest)
+
+-- ---- Recovering a literal derivation
+
+-- Both plain and quoted constructors consume an equal byte.
+-- The supplied constructor determines the complete pattern.
+-- Transport changes just the head of the text to the byte read.
+
+sound_literal : (b : ℕ) (p whole : Bytes)
+    → Normal p
+    → ((u : Bytes) → Matches p u → Matches whole (b ∷ u))
+    → (t : Bytes)
+    → literal b (scan p false) t ≡ true
+    → Matches whole t
+
+sound_literal _ _ _ _ _ [] ok =
+    absurd (false≢true ok)
+
+sound_literal b p whole tail build (x ∷ xs) ok =
+    let parts =
+        (and-eq-true_iff (eqb b x) (accept p xs)).0 ok in
+    let heads = (eqb-eq-true_iff b x).0 parts.0 in
+    subst (λ y. Matches whole (y ∷ xs)) heads
+        (build xs (tail xs parts.1))
+
+-- ---- Normal dispatch
+
+-- Test only the leading pattern byte. In each special case,
+-- transport the corresponding soundness statement back along
+-- the equality of that byte with the grammar's numeric literal.
+
+normal_step : (b : ℕ) (p : Bytes)
+    → Normal p
+    → Forced p
+    → Normal (b ∷ p)
+
+normal_step b p tail forced =
+    elim (same_or_not b 42) [
+      | inl star_eq ↦
+          subst (λ y. Normal (y ∷ p)) (sym star_eq)
+              (sound_star p tail)
+      | inr ns ↦
+          elim (same_or_not b 63) [
+            | inl question_eq ↦
+                subst (λ y. Normal (y ∷ p)) (sym question_eq)
+                    (sound_question p tail)
+            | inr nq ↦
+                elim (same_or_not b 92) [
+                  | inl quote_eq ↦
+                      subst (λ y. Normal (y ∷ p)) (sym quote_eq)
+                          forced
+                  | inr nb ↦
+                      λ t ok.
+                          sound_literal b p (b ∷ p) tail
+                              (λ u d. plain b p u ns nq nb d)
+                              t
+                              (sym (ordinary b p t ns nq nb) ∙ ok)
+                ]
+          ]
+    ]
+
+-- ---- Structural induction on the pattern
+
+sound_empty : (t : Bytes)
+    → accept [] t ≡ true
+    → Matches [] t
+
+sound_empty [] _ = empty
+sound_empty (_ ∷ _) ok = absurd (false≢true ok)
+
+-- At the empty pattern, a pending quote cannot succeed.
+-- At a cons, the forced mode consumes one literal and returns
+-- to normal mode on the strictly shorter pattern tail.
+
+both : (p : Bytes) → Normal p × Forced p
+
+both [] =
+    (sound_empty,
+     λ t ok. absurd (false≢true ok))
+
+both (b ∷ p) =
+    let ih = both p in
+    (normal_step b p ih.0 ih.1,
+     sound_literal b p (92 ∷ b ∷ p) ih.0
+         (λ u d. quoted b p u d))
+
+pub sound : (p t : List ℕ)
+    → accept p t ≡ true
+    → Matches p t
+
+sound p t ok = (both p).0 t ok
+
+-- ---- Runtime contract corollary
+
+-- Instantiate the final premise with matches' existing postcondition.
+-- No uniqueness assumption about matching derivations is needed.
+
+pub matches_iff : (p t : List ℕ) (result : Bool)
+    → result ≡ accept p t
+    → (result ≡ true) ↔ Matches p t
+
+matches_iff p t result contract =
+    (λ ok. sound p t (sym contract ∙ ok),
+     λ d. contract ∙ complete p t d)

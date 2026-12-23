@@ -1,0 +1,69 @@
+-- The CLI consumes exactly three arguments after the program name.
+-- All four entries are byte lists, including any empty arguments.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, refl, true, ℕ,
+    ◌++◌, ◌∷◌, ◌↔◌, ◌≡◌
+
+from Rattle.glob.specs use Bytes, Matches, accept, escaped
+
+from Rattle.glob.specs.Lemmas.Escape use escaped_prefix
+from Rattle.glob.specs.Lemmas.Equivalence use complete, sound
+
+from std.Bool use false≢true
+
+-- ---- Functional specification
+
+abbrev pub selected : Bytes → Bytes → Bytes → Bool
+selected prefix suffix name =
+    accept (escaped prefix ++ suffix) name
+
+-- An option separates a malformed argument list from an unsuccessful
+-- match. In particular a malformed pattern still gives Some false.
+
+abbrev pub parsed : List Bytes → Option Bool
+parsed (_ ∷ prefix ∷ suffix ∷ name ∷ []) =
+    Some (selected prefix suffix name)
+parsed _ = None
+
+abbrev pub code : Option Bool → ℕ
+code None = 2
+code (Some ok) = cond ok 0 1
+
+abbrev pub status : List Bytes → ℕ
+status arguments = code (parsed arguments)
+
+-- ---- Meaning of a successful exit
+
+zero_iff : (ok : Bool)
+    → (code (Some ok) ≡ 0) ↔ (ok ≡ true)
+
+zero_iff true =
+    (λ _. refl, λ _. refl)
+
+zero_iff false =
+    (λ impossible. absurd (omega only impossible),
+     λ impossible. absurd (false≢true impossible))
+
+-- This characterization of success mentions the unescaped prefix
+-- and the independent grammar for the suffix.
+--
+-- A name must begin with exactly the supplied literal bytes.
+-- The remaining bytes must admit a suffix-pattern derivation.
+
+pub literal_prefix : (program prefix suffix name : Bytes)
+    → (status [ program, prefix, suffix, name ] ≡ 0)
+      ↔ ((rest : Bytes)
+         × (name ≡ prefix ++ rest)
+         × Matches suffix rest)
+
+literal_prefix program prefix suffix name =
+    let outcome = zero_iff (selected prefix suffix name) in
+    let split = escaped_prefix prefix suffix name in
+    (λ success.
+        let part = split.0 (outcome.0 success) in
+        (part.0, part.1, sound suffix part.0 part.2),
+     λ part.
+        outcome.1
+            (split.1
+                (part.0, part.1, complete suffix part.0 part.2)))

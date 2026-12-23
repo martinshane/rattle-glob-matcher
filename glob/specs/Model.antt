@@ -1,0 +1,87 @@
+-- Canonical escaping and executable matching semantics.
+--
+-- Byte lists use native naturals, as Rattle's slice contracts do.
+-- The equations also make sense for unrestricted natural lists.
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, true, ℕ,
+    ◌&&◌, ◌||◌, ◌++◌, ◌∷◌
+
+from Rattle.glob.types use
+    ESC_STAR, ESC_QUESTION, ESC_BACKSLASH
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+-- ---- Escaping
+
+abbrev pub special : ℕ → Bool
+special b =
+    eqb b ESC_STAR || eqb b ESC_QUESTION || eqb b ESC_BACKSLASH
+
+abbrev pub piece : Bool → ℕ → Bytes
+piece quoted b = cond quoted [ 92, b ] [ b ]
+
+abbrev pub escape_byte : ℕ → Bytes
+escape_byte b = piece (special b) b
+
+abbrev pub escaped : Bytes → Bytes
+escaped [] = []
+escaped (b ∷ rest) = escape_byte b ++ escaped rest
+
+-- ---- Matching primitives
+
+abbrev pub at_end : Bytes → Bool
+at_end [] = true
+at_end (_ ∷ _) = false
+
+-- A literal consumes exactly one equal byte before continuing.
+abbrev pub literal : ℕ → (Bytes → Bool) → Bytes → Bool
+literal _ _ [] = false
+literal b later (x ∷ xs) = eqb b x && later xs
+
+-- A question mark consumes exactly one arbitrary byte.
+abbrev pub one : (Bytes → Bool) → Bytes → Bool
+one _ [] = false
+one later (_ ∷ xs) = later xs
+
+-- A star chooses how much text to consume.
+-- The available choices include consuming nothing and everything.
+abbrev pub any_suffix : (Bytes → Bool) → Bytes → Bool
+any_suffix test [] = test []
+any_suffix test (x ∷ xs) =
+    test (x ∷ xs) || any_suffix test xs
+
+-- ---- Matching
+--
+-- The second parameter records whether a preceding backslash
+-- has already requested a literal byte.
+--
+-- The matching rules deliberately use their own numeric constants.
+-- They do not consult the escaper's classification.
+--
+-- Every recursive scan call consumes one pattern byte.
+-- Only any_suffix recurses over text.
+
+abbrev pub scan : Bytes → Bool → Bytes → Bool
+
+scan [] quoted input =
+    cond quoted false (at_end input)
+
+scan (b ∷ rest) quoted input =
+    cond quoted
+        (literal b (scan rest false) input)
+        (cond (eqb b 42)
+            (any_suffix (scan rest false) input)
+            (cond (eqb b 63)
+                (one (scan rest false) input)
+                (cond (eqb b 92)
+                    (scan rest true input)
+                    (literal b (scan rest false) input))))
+
+abbrev pub accept : Bytes → Bytes → Bool
+accept pat input = scan pat false input
+
+-- Keep scans opaque in row invariants. Cells proves the local equations.
+unfoldable pub cell : Bytes → Bytes → Bool × Bool
+cell pat input = (scan pat false input, scan pat true input)
